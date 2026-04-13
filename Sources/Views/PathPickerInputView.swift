@@ -25,9 +25,56 @@ struct PathPickerInputView: View {
     @State private var originalSubfolder: String = ""
     @State private var createError: String? = nil
 
+    /// Multi-step creation flow state
+    @State private var creationStage: CreationStage = .idle
+
+    // MARK: - Creation Types
+
+    /// What kind of new-folder intent is currently detected from the input
+    private enum PendingCreation: Equatable {
+        /// Nav mode: user typed `/Root/new/sub` — root is resolved, only subPath is new
+        case nav(rootID: UUID, subPath: String)
+        /// Search mode: user typed `foo` (or `foo/bar`) with no matching results intent
+        case search(path: String)
+        /// Nav mode at root level: user typed `/foo` but `foo` is not a known root
+        case rootless(path: String)
+
+        var newFolderPath: String {
+            switch self {
+            case .nav(_, let p), .search(let p), .rootless(let p): return p
+            }
+        }
+    }
+
+    /// Multi-step flow for creations that need a parent picker
+    private enum CreationStage: Equatable {
+        case idle
+        /// User confirmed "Créer X" in search/rootless; now navigating to pick a parent
+        case pickingParent(newFolderPath: String)
+        /// Parent picked — showing inline confirmation
+        case confirming(newFolderPath: String, parentRootID: UUID, parentSub: String)
+    }
+
     // MARK: - Mode
 
     private var isSearchMode: Bool { !inputText.hasPrefix("/") }
+
+    /// Validate a folder path (may contain `/` for nested creation). Each segment must be non-empty,
+    /// not start with `.`, and contain no forbidden characters.
+    private func isValidFolderPath(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return false }
+        let segments = trimmed.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard !segments.isEmpty else { return false }
+        let forbidden: Set<Character> = [":", "\0"]
+        for seg in segments {
+            let s = seg.trimmingCharacters(in: .whitespaces)
+            if s.isEmpty { return false }
+            if s.hasPrefix(".") { return false }
+            if s.contains(where: { forbidden.contains($0) }) { return false }
+        }
+        return true
+    }
 
     // MARK: - Navigation Parsing
 
@@ -62,37 +109,54 @@ struct PathPickerInputView: View {
         return parts.count > 1 ? String(parts[1]) : ""
     }
 
-    // MARK: - Unknown Path Detection
+    // MARK: - Pending Creation Detection
 
-    /// Returns the subfolder path to create if the user typed a path that doesn't exist, nil otherwise.
-    /// Only triggers in nav mode with a valid root.
-    private var unknownPathToCreate: String? {
-        guard !isSearchMode, let root = navRoot else { return nil }
+    /// Returns a pending creation intent when the current input describes a new folder.
+    /// Only active in `.idle` stage — suppressed during parent picker / confirming.
+    private var pendingCreation: PendingCreation? {
+        guard case .idle = creationStage else { return nil }
 
-        let sub = navSubPrefix
-        let query = navQuery
-
-        let fullPath: String
-        if query.isEmpty {
-            // User typed "/Root/NewFolder/" — trailing slash means they want to enter it
-            guard !sub.isEmpty else { return nil } // "/Root/" is valid
-            fullPath = sub
-        } else {
-            // User typed "/Root/NewFolder" (no trailing slash) — only if no suggestions match
-            guard filteredSuggestions.isEmpty else { return nil }
-            fullPath = sub.isEmpty ? query : "\(sub)/\(query)"
+        // Search mode: any non-empty valid folder-ish query suggests creation
+        if isSearchMode {
+            let query = inputText.trimmingCharacters(in: .whitespaces)
+            guard !query.isEmpty, isValidFolderPath(query) else { return nil }
+            return .search(path: query)
         }
 
-        let dirURL = root.url.appendingPathComponent(fullPath)
-        if FileManager.default.fileExists(atPath: dirURL.path) {
-            return nil
+        // Nav mode inside a known root — existing behavior
+        if let root = navRoot {
+            let sub = navSubPrefix
+            let query = navQuery
+
+            let fullPath: String
+            if query.isEmpty {
+                guard !sub.isEmpty else { return nil } // "/Root/" is valid
+                fullPath = sub
+            } else {
+                guard filteredSuggestions.isEmpty else { return nil }
+                fullPath = sub.isEmpty ? query : "\(sub)/\(query)"
+            }
+            let dirURL = root.url.appendingPathComponent(fullPath)
+            if FileManager.default.fileExists(atPath: dirURL.path) { return nil }
+            guard isValidFolderPath(fullPath) else { return nil }
+            return .nav(rootID: root.id, subPath: fullPath)
         }
-        return fullPath
+
+        // Nav mode at root level without matching root: `/foo` where `foo` is not a known root
+        let stripped = String(inputText.dropFirst())
+        let trimmed = stripped.hasSuffix("/") ? String(stripped.dropLast()) : stripped
+        guard !trimmed.isEmpty else { return nil }
+        let firstSegment = String(trimmed.split(separator: "/").first ?? "")
+        let rootMatches = folders.contains { $0.name.lowercased() == firstSegment.lowercased() }
+        if rootMatches { return nil }
+        // Only propose when nothing in the suggestions list matches either
+        guard filteredSuggestions.isEmpty else { return nil }
+        guard isValidFolderPath(trimmed) else { return nil }
+        return .rootless(path: trimmed)
     }
 
-    /// Number of folder levels that need to be created
-    private var foldersToCreateCount: Int {
-        guard let path = unknownPathToCreate, let root = navRoot else { return 0 }
+    /// Number of folder levels that need to be created under a given root (for label pluralization)
+    private func foldersToCreateCount(path: String, root: DestinationFolder) -> Int {
         let components = path.split(separator: "/")
         var existing = root.url
         var toCreate = 0
@@ -258,6 +322,11 @@ struct PathPickerInputView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            // Parent picker banner (stage 2 of search/rootless creation)
+            if case .pickingParent(let newFolderPath) = creationStage {
+                pickingParentBanner(newFolderPath: newFolderPath)
+            }
+
             // Input row
             HStack(spacing: 8) {
                 Text(">")
@@ -280,12 +349,27 @@ struct PathPickerInputView: View {
             .padding(.vertical, 8)
             .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
 
-            // Suggestions list (sliding window of visibleRows)
-            if !filteredSuggestions.isEmpty || unknownPathToCreate != nil {
+            // Confirmation block replaces everything when confirming
+            if case .confirming(let newFolderPath, let rootID, let parentSub) = creationStage,
+               let root = folders.first(where: { $0.id == rootID }) {
+                confirmationRow(newFolderPath: newFolderPath, root: root, parentSub: parentSub)
+            } else if !filteredSuggestions.isEmpty || pendingCreation != nil {
+                // Suggestions list (sliding window of visibleRows) with optional create row
+                let pending = pendingCreation
+                let createOnTop: Bool = {
+                    guard let p = pending else { return false }
+                    if case .nav = p { return true }
+                    return false
+                }()
+                let createOnBottom: Bool = {
+                    guard let p = pending else { return false }
+                    if case .nav = p { return false }
+                    return true
+                }()
+
                 VStack(alignment: .leading, spacing: 0) {
-                    if let pathToCreate = unknownPathToCreate {
-                        // Create folder row
-                        createFolderRow(path: pathToCreate)
+                    if createOnTop, let p = pending {
+                        createFolderRow(p, highlighted: isCreateRowHighlighted)
                     }
 
                     if !filteredSuggestions.isEmpty {
@@ -314,6 +398,10 @@ struct PathPickerInputView: View {
                             }
                             .padding(.vertical, 2)
                         }
+                    }
+
+                    if createOnBottom, let p = pending {
+                        createFolderRow(p, highlighted: isCreateRowHighlighted)
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 6))
@@ -373,6 +461,10 @@ struct PathPickerInputView: View {
         }
         .onChange(of: inputText) {
             createError = nil
+            // If the user types while confirming, bail out of the confirmation
+            if case .confirming = creationStage {
+                creationStage = .idle
+            }
             if !isSearchMode {
                 let newRootID = navRoot?.id
                 if newRootID != currentRootID {
@@ -389,44 +481,136 @@ struct PathPickerInputView: View {
 
     // MARK: - Create Folder Row
 
-    @ViewBuilder
-    private func createFolderRow(path: String) -> some View {
-        // Show only the new folder name(s) — the part that doesn't exist yet
-        let displayPath = newFolderDisplayPath(path)
-        let label = foldersToCreateCount > 1 ? "Créer les dossiers" : "Créer le dossier"
+    /// Computes the label + display path for the creation row without using @ViewBuilder control flow.
+    private func createRowContent(for pending: PendingCreation) -> (label: String, displayPath: String) {
+        switch pending {
+        case .nav(let rootID, let path):
+            if let root = folders.first(where: { $0.id == rootID }) {
+                let count = foldersToCreateCount(path: path, root: root)
+                let label = count > 1 ? "Créer les dossiers" : "Créer le dossier"
+                return (label, newFolderDisplayPath(path, root: root))
+            }
+            return ("Créer le dossier", path)
+        case .search(let path), .rootless(let path):
+            return ("Créer « \(path) »", path)
+        }
+    }
 
+    /// Renders the appropriate creation row for the current `pendingCreation`.
+    /// In nav mode it appears above suggestions; in search/rootless it appears below.
+    @ViewBuilder
+    private func createFolderRow(_ pending: PendingCreation, highlighted: Bool) -> some View {
+        let content = createRowContent(for: pending)
+        let label = content.label
+        let displayPath = content.displayPath
+
+        Button(action: { handleCreateRowActivation() }) {
+            HStack(spacing: 8) {
+                Image(systemName: "folder.badge.plus")
+                    .font(.caption)
+                    .foregroundStyle(.white)
+                    .frame(width: 16)
+
+                Text(displayPath)
+                    .font(.system(.subheadline, design: .monospaced, weight: .medium))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+
+                Spacer()
+
+                HStack(spacing: 4) {
+                    Text("↵")
+                        .font(.caption.weight(.bold))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.white.opacity(0.2), in: RoundedRectangle(cornerRadius: 4))
+                    Text(label)
+                        .font(.caption.weight(.medium))
+                }
+                .foregroundStyle(.white)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(Color.accentColor.opacity(highlighted ? 0.75 : 0.45))
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Inline confirmation block shown when a creation target is locked in.
+    @ViewBuilder
+    private func confirmationRow(newFolderPath: String, root: DestinationFolder, parentSub: String) -> some View {
+        let fullDisplay = parentSub.isEmpty
+            ? "/\(root.name)/\(newFolderPath)"
+            : "/\(root.name)/\(parentSub)/\(newFolderPath)"
+        let segmentCount = newFolderPath.split(separator: "/").count
+        let verb = segmentCount > 1 ? "les dossiers" : "le dossier"
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: "questionmark.folder.fill")
+                    .font(.caption)
+                    .foregroundStyle(.white)
+                    .frame(width: 16)
+                Text("Créer \(verb) ici ?")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                Spacer()
+            }
+            Text(fullDisplay)
+                .font(.system(.subheadline, design: .monospaced, weight: .medium))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .padding(.leading, 24)
+            HStack(spacing: 10) {
+                HStack(spacing: 4) {
+                    Text("↵")
+                        .font(.caption.weight(.bold))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.white.opacity(0.25), in: RoundedRectangle(cornerRadius: 4))
+                    Text("Confirmer").font(.caption.weight(.medium))
+                }
+                HStack(spacing: 4) {
+                    Text("Esc")
+                        .font(.caption.weight(.bold))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.white.opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
+                    Text("Annuler").font(.caption.weight(.medium))
+                }
+                Spacer()
+            }
+            .foregroundStyle(.white)
+            .padding(.leading, 24)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.accentColor.opacity(0.75))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+    }
+
+    /// Banner displayed above the input when picking a parent for a pending creation.
+    @ViewBuilder
+    private func pickingParentBanner(newFolderPath: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "folder.badge.plus")
                 .font(.caption)
                 .foregroundStyle(.white)
-                .frame(width: 16)
-
-            Text(displayPath)
-                .font(.system(.subheadline, design: .monospaced, weight: .medium))
+            Text("Créer « \(newFolderPath) » dans…")
+                .font(.caption.weight(.medium))
                 .foregroundStyle(.white)
-                .lineLimit(1)
-
             Spacer()
-
-            HStack(spacing: 4) {
-                Text("↵")
-                    .font(.caption.weight(.bold))
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(Color.white.opacity(0.2), in: RoundedRectangle(cornerRadius: 4))
-                Text(label)
-                    .font(.caption.weight(.medium))
-            }
-            .foregroundStyle(.white)
+            Text("Esc annuler")
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.7))
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(Color.accentColor.opacity(0.5))
+        .padding(.vertical, 6)
+        .background(Color.accentColor.opacity(0.55), in: RoundedRectangle(cornerRadius: 6))
     }
 
-    /// Returns only the folder names that need to be created (strips existing prefix)
-    private func newFolderDisplayPath(_ fullPath: String) -> String {
-        guard let root = navRoot else { return fullPath }
+    /// Returns only the folder names that need to be created under `root` (strips existing prefix)
+    private func newFolderDisplayPath(_ fullPath: String, root: DestinationFolder) -> String {
         let components = fullPath.split(separator: "/")
         var existing = root.url
         var newParts: [String] = []
@@ -445,7 +629,7 @@ struct PathPickerInputView: View {
 
     @ViewBuilder
     private func suggestionRow(path: String, index: Int) -> some View {
-        let isHighlighted = index == highlightedIndex
+        let isHighlighted = highlightIndex(forSuggestion: index) == highlightedIndex
         let tagColor = folderTagColor(for: path)
 
         Button(action: { clickSuggestion(path) }) {
@@ -556,9 +740,14 @@ struct PathPickerInputView: View {
     private func handleTab() {
         let suggestions = filteredSuggestions
         guard !suggestions.isEmpty else { return }
-        let index = (highlightedIndex >= 0 && highlightedIndex < suggestions.count)
-            ? highlightedIndex : 0
-        let match = suggestions[index]
+        // Tab never completes the create row — fall back to first real suggestion
+        let resolvedIdx: Int = {
+            if let idx = suggestionIndex(forHighlight: highlightedIndex), idx >= 0, idx < suggestions.count {
+                return idx
+            }
+            return 0
+        }()
+        let match = suggestions[resolvedIdx]
 
         if isSearchMode {
             // Switch to nav mode with this path
@@ -576,6 +765,22 @@ struct PathPickerInputView: View {
     }
 
     private func handleEscape() {
+        // Step back through creation stages rather than closing the panel
+        switch creationStage {
+        case .confirming:
+            creationStage = .idle
+            createError = nil
+            return
+        case .pickingParent:
+            creationStage = .idle
+            createError = nil
+            // Restore the input that triggered the creation? We reset to empty to let user retype.
+            inputText = ""
+            highlightedIndex = -1
+            return
+        case .idle:
+            break
+        }
         selectedRootID = originalRootID
         selectedSubfolder = originalSubfolder
         if let onCancel {
@@ -585,44 +790,97 @@ struct PathPickerInputView: View {
         }
     }
 
+    /// Called when the create row itself is activated (click or Enter while highlighted).
+    private func handleCreateRowActivation() {
+        guard let pending = pendingCreation else { return }
+        createError = nil
+        switch pending {
+        case .nav(let rootID, let subPath):
+            // Parent is the deepest existing ancestor inside the root
+            guard let root = folders.first(where: { $0.id == rootID }) else { return }
+            let (parentSub, newFolder) = splitExistingParent(path: subPath, root: root)
+            creationStage = .confirming(
+                newFolderPath: newFolder,
+                parentRootID: root.id,
+                parentSub: parentSub
+            )
+        case .search(let path), .rootless(let path):
+            // Need to pick a parent — enter picker mode
+            creationStage = .pickingParent(newFolderPath: path)
+            inputText = "/"
+            highlightedIndex = -1
+        }
+    }
+
+    /// Splits a nav-mode creation subPath into (existingParentSub, newFolderPath).
+    /// For `/Work/a/b/c` where `Work/a` exists: returns ("a", "b/c").
+    private func splitExistingParent(path: String, root: DestinationFolder) -> (parentSub: String, newFolder: String) {
+        let components = path.split(separator: "/").map(String.init)
+        var existing = root.url
+        var existingParts: [String] = []
+        var idx = 0
+        for component in components {
+            let next = existing.appendingPathComponent(component)
+            if FileManager.default.fileExists(atPath: next.path) {
+                existing = next
+                existingParts.append(component)
+                idx += 1
+            } else {
+                break
+            }
+        }
+        let newParts = Array(components[idx...])
+        let parentSub = existingParts.joined(separator: "/")
+        let newFolder = newParts.joined(separator: "/")
+        return (parentSub, newFolder.isEmpty ? path : newFolder)
+    }
+
     private func handleReturn() {
         createError = nil
 
+        // Stage: confirming — Enter performs the actual creation
+        if case .confirming(let newFolderPath, let rootID, let parentSub) = creationStage {
+            guard let root = folders.first(where: { $0.id == rootID }) else { return }
+            performCreation(newFolderPath: newFolderPath, root: root, parentSub: parentSub)
+            return
+        }
+
+        // Stage: picking parent — Enter locks in the current target as confirming
+        if case .pickingParent(let newFolderPath) = creationStage {
+            lockParentForPickedCreation(newFolderPath: newFolderPath)
+            return
+        }
+
+        // Stage: idle — standard behavior
+        // If the create row is highlighted, activate it
+        if isCreateRowHighlighted {
+            handleCreateRowActivation()
+            return
+        }
+
         if isSearchMode {
-            // Confirm highlighted search result
-            let suggestions = filteredSuggestions
-            if highlightedIndex >= 0, highlightedIndex < suggestions.count {
-                confirmFullPath(suggestions[highlightedIndex])
+            // Confirm highlighted search result (only if it's a real suggestion, not the create row)
+            if let suggIdx = suggestionIndex(forHighlight: highlightedIndex) {
+                let suggestions = filteredSuggestions
+                if suggIdx >= 0, suggIdx < suggestions.count {
+                    confirmFullPath(suggestions[suggIdx])
+                }
             }
             return
         }
 
-        // Nav mode — folder creation if path doesn't exist
-        if let pathToCreate = unknownPathToCreate, let root = navRoot {
-            let dirURL = root.url.appendingPathComponent(pathToCreate)
-            do {
-                try FileManager.default.createDirectory(
-                    at: dirURL,
-                    withIntermediateDirectories: true,
-                    attributes: nil
-                )
-                NSSound(named: "Blow")?.play()
-
-                // Select the newly created folder and close the picker
-                selectedRootID = root.id
-                selectedSubfolder = pathToCreate
-                onExit()
-            } catch {
-                createError = error.localizedDescription
-            }
+        // Nav mode — folder creation (via pendingCreation auto-detection)
+        if let pending = pendingCreation, case .nav = pending {
+            handleCreateRowActivation()
             return
         }
 
         guard let root = navRoot else {
             // At root level, confirm highlighted
-            let suggestions = filteredSuggestions
-            if highlightedIndex >= 0, highlightedIndex < suggestions.count {
-                if let folder = folders.first(where: { $0.name == suggestions[highlightedIndex] }) {
+            if let suggIdx = suggestionIndex(forHighlight: highlightedIndex) {
+                let suggestions = filteredSuggestions
+                if suggIdx >= 0, suggIdx < suggestions.count,
+                   let folder = folders.first(where: { $0.name == suggestions[suggIdx] }) {
                     selectedRootID = folder.id
                     selectedSubfolder = ""
                     onExit()
@@ -632,15 +890,17 @@ struct PathPickerInputView: View {
         }
 
         // Highlighted suggestion takes priority
-        let suggestions = filteredSuggestions
-        if highlightedIndex >= 0, highlightedIndex < suggestions.count {
-            let match = suggestions[highlightedIndex]
-            let sub = navSubPrefix
-            let full = sub.isEmpty ? match : "\(sub)/\(match)"
-            selectedRootID = root.id
-            selectedSubfolder = full
-            onExit()
-            return
+        if let suggIdx = suggestionIndex(forHighlight: highlightedIndex) {
+            let suggestions = filteredSuggestions
+            if suggIdx >= 0, suggIdx < suggestions.count {
+                let match = suggestions[suggIdx]
+                let sub = navSubPrefix
+                let full = sub.isEmpty ? match : "\(sub)/\(match)"
+                selectedRootID = root.id
+                selectedSubfolder = full
+                onExit()
+                return
+            }
         }
 
         // Current directory (empty query = confirm current level)
@@ -664,8 +924,105 @@ struct PathPickerInputView: View {
         }
     }
 
+    /// During `.pickingParent`, resolve the current target (highlighted suggestion or current dir)
+    /// into a parent and transition to `.confirming`.
+    private func lockParentForPickedCreation(newFolderPath: String) {
+        // Highlighted real suggestion wins
+        if let suggIdx = suggestionIndex(forHighlight: highlightedIndex),
+           suggIdx >= 0, suggIdx < filteredSuggestions.count {
+            let match = filteredSuggestions[suggIdx]
+            if isSearchMode {
+                // Search mode: "rootName/sub/..."
+                let parts = match.split(separator: "/", maxSplits: 1).map(String.init)
+                guard let rootName = parts.first,
+                      let root = folders.first(where: { $0.name.lowercased() == rootName.lowercased() })
+                else { return }
+                let parentSub = parts.count > 1 ? parts[1] : ""
+                creationStage = .confirming(
+                    newFolderPath: newFolderPath,
+                    parentRootID: root.id,
+                    parentSub: parentSub
+                )
+                return
+            }
+            // Nav mode with a known root
+            if let root = navRoot {
+                let sub = navSubPrefix
+                let full = sub.isEmpty ? match : "\(sub)/\(match)"
+                creationStage = .confirming(
+                    newFolderPath: newFolderPath,
+                    parentRootID: root.id,
+                    parentSub: full
+                )
+                return
+            }
+            // Nav mode at root level — suggestion is a root name
+            if let folder = folders.first(where: { $0.name == match }) {
+                creationStage = .confirming(
+                    newFolderPath: newFolderPath,
+                    parentRootID: folder.id,
+                    parentSub: ""
+                )
+                return
+            }
+            return
+        }
+
+        // No highlight: confirm current directory in nav mode
+        if !isSearchMode, let root = navRoot {
+            creationStage = .confirming(
+                newFolderPath: newFolderPath,
+                parentRootID: root.id,
+                parentSub: navSubPrefix
+            )
+            return
+        }
+    }
+
+    /// Actually creates the folder(s) and exits.
+    private func performCreation(newFolderPath: String, root: DestinationFolder, parentSub: String) {
+        let normalizedNew = newFolderPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !normalizedNew.isEmpty else {
+            createError = "Nom de dossier invalide"
+            return
+        }
+        let fullSub = parentSub.isEmpty ? normalizedNew : "\(parentSub)/\(normalizedNew)"
+        let dirURL = root.url.appendingPathComponent(fullSub)
+
+        // If already exists, just select it
+        if FileManager.default.fileExists(atPath: dirURL.path) {
+            selectedRootID = root.id
+            selectedSubfolder = fullSub
+            onExit()
+            return
+        }
+
+        do {
+            try FileManager.default.createDirectory(
+                at: dirURL,
+                withIntermediateDirectories: true,
+                attributes: nil
+            )
+            NSSound(named: "Blow")?.play()
+            selectedRootID = root.id
+            selectedSubfolder = fullSub
+            onExit()
+        } catch {
+            createError = error.localizedDescription
+        }
+    }
+
     /// Click = always select and close the dropdown
     private func clickSuggestion(_ path: String) {
+        // During parent picker: clicking a suggestion locks it in as parent and moves to confirm.
+        if case .pickingParent(let newFolderPath) = creationStage {
+            // Simulate selection via the highlighted-based resolver: set highlight to this row
+            if let idx = filteredSuggestions.firstIndex(of: path) {
+                highlightedIndex = highlightIndex(forSuggestion: idx)
+                lockParentForPickedCreation(newFolderPath: newFolderPath)
+            }
+            return
+        }
         if isSearchMode {
             confirmFullPath(path)
             return
@@ -730,9 +1087,12 @@ struct PathPickerInputView: View {
 
     private func handleArrowRightIfHighlighted() -> Bool {
         guard highlightedIndex >= 0 else { return false }
+        // Create row doesn't navigate into children
+        if isCreateRowHighlighted { return false }
         let suggestions = filteredSuggestions
-        guard highlightedIndex < suggestions.count else { return false }
-        let match = suggestions[highlightedIndex]
+        guard let suggIdx = suggestionIndex(forHighlight: highlightedIndex),
+              suggIdx < suggestions.count else { return false }
+        let match = suggestions[suggIdx]
 
         if isSearchMode {
             if hasChildren(match) {
@@ -784,8 +1144,44 @@ struct PathPickerInputView: View {
         return true
     }
 
+    // MARK: - Highlight helpers (suggestions + optional create row)
+
+    /// Position of the create row in the unified highlight order, or nil if not visible.
+    /// Nav mode → top (index 0). Search/rootless → bottom (after suggestions).
+    private var createRowHighlightIndex: Int? {
+        guard let pending = pendingCreation else { return nil }
+        switch pending {
+        case .nav: return 0
+        case .search, .rootless: return filteredSuggestions.count
+        }
+    }
+
+    /// Total number of highlightable items (suggestions + optional create row)
+    private var totalHighlightCount: Int {
+        filteredSuggestions.count + (pendingCreation != nil ? 1 : 0)
+    }
+
+    /// Converts a suggestion's position (0-based in `filteredSuggestions`) to its highlight index.
+    private func highlightIndex(forSuggestion idx: Int) -> Int {
+        if case .nav = pendingCreation { return idx + 1 }
+        return idx
+    }
+
+    /// Converts a highlight index into a suggestion position, or nil if it's the create row / invalid.
+    private func suggestionIndex(forHighlight idx: Int) -> Int? {
+        guard idx >= 0, idx < totalHighlightCount else { return nil }
+        if idx == createRowHighlightIndex { return nil }
+        if case .nav = pendingCreation { return idx - 1 }
+        return idx
+    }
+
+    private var isCreateRowHighlighted: Bool {
+        guard let createIdx = createRowHighlightIndex else { return false }
+        return highlightedIndex == createIdx
+    }
+
     private func moveHighlight(_ delta: Int) {
-        let count = filteredSuggestions.count
+        let count = totalHighlightCount
         guard count > 0 else { return }
         if highlightedIndex < 0 {
             highlightedIndex = delta > 0 ? 0 : count - 1

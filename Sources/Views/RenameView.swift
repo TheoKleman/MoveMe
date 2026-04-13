@@ -140,31 +140,28 @@ struct RenameView: View {
 
             // ── Content panel ──
             VStack(alignment: .leading, spacing: 12) {
-                // Rename inputs — always visible, pre-filled with current name
-                ForEach(0..<viewModel.files.count, id: \.self) { index in
-                    VStack(alignment: .leading, spacing: 4) {
-                        RenameRow(
-                            originalName: viewModel.files[index].lastPathComponent
-                                .replacingOccurrences(of: ":", with: "/"),
-                            isDirectory: {
-                                var isDir: ObjCBool = false
-                                FileManager.default.fileExists(atPath: viewModel.files[index].path, isDirectory: &isDir)
-                                return isDir.boolValue
-                            }(),
-                            editedName: finderBinding(for: index),
-                            extension_: viewModel.files[index].pathExtension,
-                            isFocused: viewModel.fieldFocused && viewModel.focusedIndex == index
-                        )
-
-                        // Per-file loader for batch rename
-                        if viewModel.isLoading && viewModel.files.count > 1 {
-                            AnimatedDotsText(
-                                prefix: L10n.modelSuggestingName(SettingsStore.shared.ollamaModel),
-                                font: .caption2
-                            )
-                            .padding(.leading, 4)
+                // Rename inputs — always visible, pre-filled with current name.
+                // Batch mode: wrap in a scroll view with a capped height so the
+                // action buttons below always stay visible, no matter how many files.
+                if viewModel.files.count > 1 {
+                    ScrollViewReader { proxy in
+                        ScrollView(.vertical, showsIndicators: true) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                ForEach(0..<viewModel.files.count, id: \.self) { index in
+                                    renameRowEntry(index: index).id(index)
+                                }
+                            }
+                            .padding(.trailing, 4)
+                        }
+                        .frame(maxHeight: 380)
+                        .onChange(of: viewModel.focusedIndex) { newIndex in
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                proxy.scrollTo(newIndex, anchor: .center)
+                            }
                         }
                     }
+                } else {
+                    renameRowEntry(index: 0)
                 }
 
                 // IA loading indicator (shown once, below all inputs)
@@ -232,6 +229,32 @@ struct RenameView: View {
         .onChange(of: viewModel.fieldFocused) { focused in
             if focused {
                 focusTextField(at: viewModel.focusedIndex)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func renameRowEntry(index: Int) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            RenameRow(
+                originalName: viewModel.files[index].lastPathComponent
+                    .replacingOccurrences(of: ":", with: "/"),
+                isDirectory: {
+                    var isDir: ObjCBool = false
+                    FileManager.default.fileExists(atPath: viewModel.files[index].path, isDirectory: &isDir)
+                    return isDir.boolValue
+                }(),
+                editedName: finderBinding(for: index),
+                extension_: viewModel.files[index].pathExtension,
+                isFocused: viewModel.fieldFocused && viewModel.focusedIndex == index
+            )
+
+            if viewModel.isLoading && viewModel.files.count > 1 {
+                AnimatedDotsText(
+                    prefix: L10n.modelSuggestingName(SettingsStore.shared.ollamaModel),
+                    font: .caption2
+                )
+                .padding(.leading, 4)
             }
         }
     }

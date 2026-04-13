@@ -1,6 +1,12 @@
-# MoveMe
+<p align="center">
+  <img src="Resources/logo.png" alt="MoveMe logo" width="160" />
+</p>
 
-A lightweight macOS menu bar app to quickly move and rename files from the Finder using a keyboard-driven workflow.
+<h1 align="center">MoveMe</h1>
+
+<p align="center">
+  A lightweight macOS menu bar app to quickly move and rename files from the Finder using a keyboard-driven workflow.
+</p>
 
 Select files in the Finder, press **Ctrl+Shift+S**, pick a destination, and optionally let a local AI suggest a filename that matches the folder's naming convention.
 

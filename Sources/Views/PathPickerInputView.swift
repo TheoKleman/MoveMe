@@ -13,6 +13,7 @@ struct PathPickerInputView: View {
 
     @ObservedObject private var settings = SettingsStore.shared
     @State private var inputText: String = ""
+    @State private var hoveredSuggestion: String? = nil
     @State private var highlightedIndex: Int = -1
     /// Subfolders of the currently navigated root (nav mode)
     @State private var availableSubfolders: [String] = []
@@ -658,7 +659,13 @@ struct PathPickerInputView: View {
     @ViewBuilder
     private func suggestionRow(path: String, index: Int) -> some View {
         let isHighlighted = highlightIndex(forSuggestion: index) == highlightedIndex
+        let isHovered = hoveredSuggestion == path
         let tagColor = folderTagColor(for: path)
+        let background: Color = {
+            if isHighlighted { return Color.accentColor.opacity(0.3) }
+            if isHovered { return Color.white.opacity(0.08) }
+            return .clear
+        }()
 
         Button(action: { clickSuggestion(path) }) {
             HStack(spacing: 8) {
@@ -679,9 +686,14 @@ struct PathPickerInputView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(isHighlighted ? Color.accentColor.opacity(0.3) : Color.clear)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .background(background)
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            hoveredSuggestion = hovering ? path : (hoveredSuggestion == path ? nil : hoveredSuggestion)
+        }
     }
 
     @ViewBuilder
@@ -1051,34 +1063,18 @@ struct PathPickerInputView: View {
         }
     }
 
-    /// Click = always select and close the dropdown
+    /// Click = same semantics as the right arrow on a highlighted row:
+    /// descend into the folder if it has children, otherwise select and close.
     private func clickSuggestion(_ path: String) {
         // During parent picker: clicking a suggestion locks it in as parent and moves to confirm.
         if case .pickingParent(let newFolderPath) = creationStage {
-            // Simulate selection via the highlighted-based resolver: set highlight to this row
             if let idx = filteredSuggestions.firstIndex(of: path) {
                 highlightedIndex = highlightIndex(forSuggestion: idx)
                 lockParentForPickedCreation(newFolderPath: newFolderPath)
             }
             return
         }
-        if isSearchMode {
-            confirmFullPath(path)
-            return
-        }
-        if navRoot == nil {
-            if let folder = folders.first(where: { $0.name == path }) {
-                selectedRootID = folder.id
-                selectedSubfolder = ""
-                onExit()
-            }
-        } else {
-            let sub = navSubPrefix
-            let full = sub.isEmpty ? path : "\(sub)/\(path)"
-            selectedRootID = navRoot!.id
-            selectedSubfolder = full
-            onExit()
-        }
+        selectSuggestion(path)
     }
 
     private func selectSuggestion(_ path: String) {
@@ -1134,37 +1130,16 @@ struct PathPickerInputView: View {
               suggIdx < suggestions.count else { return false }
         let match = suggestions[suggIdx]
 
-        if isSearchMode {
-            if hasChildren(match) {
-                suppressHighlightReset = true
-                inputText = "/" + match + "/"
-                highlightedIndex = 0
-            } else {
-                confirmFullPath(match)
-            }
-            return true
-        }
-
-        // Nav mode — if no children, select this folder and stay in field
+        // Leaf folder → select and close (same as selectSuggestion).
+        // Folder with children → descend into it, stay in the dropdown.
         if !hasChildren(match) {
-            if let root = navRoot {
-                let sub = navSubPrefix
-                let full = sub.isEmpty ? match : "\(sub)/\(match)"
-                selectedRootID = root.id
-                selectedSubfolder = full
-                suppressHighlightReset = true
-                inputText = "/\(root.name)/\(full)/"
-            } else if let folder = folders.first(where: { $0.name == match }) {
-                selectedRootID = folder.id
-                selectedSubfolder = ""
-                suppressHighlightReset = true
-                inputText = "/\(folder.name)/"
-            }
-            highlightedIndex = 0
+            selectSuggestion(match)
             return true
         }
         suppressHighlightReset = true
-        if navRoot == nil {
+        if isSearchMode {
+            inputText = "/" + match + "/"
+        } else if navRoot == nil {
             inputText = "/" + match + "/"
         } else {
             let sub = navSubPrefix

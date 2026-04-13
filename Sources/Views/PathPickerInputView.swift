@@ -28,6 +28,19 @@ struct PathPickerInputView: View {
     /// Multi-step creation flow state
     @State private var creationStage: CreationStage = .idle
 
+    /// Set by programmatic text mutations (arrow nav, tab, etc.) to prevent the
+    /// "user-typed-so-return-to-field" heuristic in `.onChange(of: inputText)`.
+    @State private var suppressHighlightReset: Bool = false
+
+    /// Snapshot of `inputText` taken when entering `.pickingParent`, restored on Esc.
+    @State private var preParentPickerInput: String = ""
+
+    /// Counter bumped to trigger a select-all in the NSTextField (e.g. on Esc-restore).
+    @State private var selectAllTrigger: Int = 0
+
+    /// Counter bumped to collapse the caret at the end of the field on dropdown→field transitions.
+    @State private var caretToEndTrigger: Int = 0
+
     // MARK: - Creation Types
 
     /// What kind of new-folder intent is currently detected from the input
@@ -335,19 +348,28 @@ struct PathPickerInputView: View {
 
                 PathTextField(
                     text: $inputText,
+                    selectAllTrigger: selectAllTrigger,
+                    caretToEndTrigger: caretToEndTrigger,
+                    caretVisible: highlightedIndex < 0,
                     onTab: handleTab,
                     onEscape: handleEscape,
-                    onArrowUp: { moveHighlight(-1) },
-                    onArrowDown: { moveHighlight(1) },
+                    onArrowUp: { handleArrowUp() },
+                    onArrowDown: { handleArrowDown() },
                     onArrowLeft: { handleArrowLeftIfHighlighted() },
                     onArrowRight: { handleArrowRightIfHighlighted() },
-                    onDeleteSegment: handleDeleteSegment,
                     onReturn: handleReturn
                 )
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(
+                        highlightedIndex < 0 ? Color.accentColor.opacity(0.5) : Color.clear,
+                        lineWidth: 1
+                    )
+            )
 
             // Confirmation block replaces everything when confirming
             if case .confirming(let newFolderPath, let rootID, let parentSub) = creationStage,
@@ -369,7 +391,7 @@ struct PathPickerInputView: View {
 
                 VStack(alignment: .leading, spacing: 0) {
                     if createOnTop, let p = pending {
-                        createFolderRow(p, highlighted: isCreateRowHighlighted)
+                        createFolderRow(p, highlighted: isCreateRowImminent)
                     }
 
                     if !filteredSuggestions.isEmpty {
@@ -401,7 +423,7 @@ struct PathPickerInputView: View {
                     }
 
                     if createOnBottom, let p = pending {
-                        createFolderRow(p, highlighted: isCreateRowHighlighted)
+                        createFolderRow(p, highlighted: isCreateRowImminent)
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 6))
@@ -459,8 +481,21 @@ struct PathPickerInputView: View {
                 inputText = "/"
             }
         }
+        .onChange(of: highlightedIndex) { oldValue, newValue in
+            // Transition dropdown → field: collapse caret at end of text
+            if oldValue >= 0 && newValue < 0 {
+                caretToEndTrigger &+= 1
+            }
+        }
         .onChange(of: inputText) {
             createError = nil
+            // Silo transition: any user typing while the dropdown has focus returns to the field.
+            // Programmatic mutations (tab completion, arrow nav) set `suppressHighlightReset` to opt out.
+            if suppressHighlightReset {
+                suppressHighlightReset = false
+            } else if highlightedIndex >= 0 {
+                highlightedIndex = -1
+            }
             // If the user types while confirming, bail out of the confirmation
             if case .confirming = creationStage {
                 creationStage = .idle
@@ -531,7 +566,11 @@ struct PathPickerInputView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .background(Color.accentColor.opacity(highlighted ? 0.75 : 0.45))
+            .background(
+                highlighted
+                    ? Color.accentColor.opacity(0.75)
+                    : Color.white.opacity(0.08)
+            )
         }
         .buttonStyle(.plain)
     }
@@ -774,9 +813,11 @@ struct PathPickerInputView: View {
         case .pickingParent:
             creationStage = .idle
             createError = nil
-            // Restore the input that triggered the creation? We reset to empty to let user retype.
-            inputText = ""
+            // Restore the input that triggered the creation, selected so the user can retype or re-confirm
+            suppressHighlightReset = true
+            inputText = preParentPickerInput
             highlightedIndex = -1
+            selectAllTrigger &+= 1
             return
         case .idle:
             break
@@ -806,7 +847,9 @@ struct PathPickerInputView: View {
             )
         case .search(let path), .rootless(let path):
             // Need to pick a parent — enter picker mode
+            preParentPickerInput = inputText
             creationStage = .pickingParent(newFolderPath: path)
+            suppressHighlightReset = true
             inputText = "/"
             highlightedIndex = -1
         }
@@ -851,77 +894,84 @@ struct PathPickerInputView: View {
             return
         }
 
-        // Stage: idle — standard behavior
-        // If the create row is highlighted, activate it
+        // Stage: idle — dispatch by silo
+        if highlightedIndex >= 0 {
+            handleReturnInDropdown()
+        } else {
+            handleReturnInField()
+        }
+    }
+
+    /// Enter in the dropdown silo:
+    /// - Create row highlighted → activate creation flow
+    /// - Existing suggestion highlighted → select as destination
+    private func handleReturnInDropdown() {
         if isCreateRowHighlighted {
             handleCreateRowActivation()
             return
         }
+        guard let suggIdx = suggestionIndex(forHighlight: highlightedIndex) else { return }
+        let suggestions = filteredSuggestions
+        guard suggIdx >= 0, suggIdx < suggestions.count else { return }
+        let match = suggestions[suggIdx]
 
         if isSearchMode {
-            // Confirm highlighted search result (only if it's a real suggestion, not the create row)
-            if let suggIdx = suggestionIndex(forHighlight: highlightedIndex) {
-                let suggestions = filteredSuggestions
-                if suggIdx >= 0, suggIdx < suggestions.count {
-                    confirmFullPath(suggestions[suggIdx])
-                }
-            }
+            confirmFullPath(match)
             return
         }
-
-        // Nav mode — folder creation (via pendingCreation auto-detection)
-        if let pending = pendingCreation, case .nav = pending {
-            handleCreateRowActivation()
-            return
+        if let root = navRoot {
+            let sub = navSubPrefix
+            let full = sub.isEmpty ? match : "\(sub)/\(match)"
+            selectedRootID = root.id
+            selectedSubfolder = full
+            onExit()
+        } else if let folder = folders.first(where: { $0.name == match }) {
+            selectedRootID = folder.id
+            selectedSubfolder = ""
+            onExit()
         }
+    }
 
-        guard let root = navRoot else {
-            // At root level, confirm highlighted
-            if let suggIdx = suggestionIndex(forHighlight: highlightedIndex) {
-                let suggestions = filteredSuggestions
-                if suggIdx >= 0, suggIdx < suggestions.count,
-                   let folder = folders.first(where: { $0.name == suggestions[suggIdx] }) {
-                    selectedRootID = folder.id
-                    selectedSubfolder = ""
-                    onExit()
-                }
-            }
-            return
-        }
-
-        // Highlighted suggestion takes priority
-        if let suggIdx = suggestionIndex(forHighlight: highlightedIndex) {
-            let suggestions = filteredSuggestions
-            if suggIdx >= 0, suggIdx < suggestions.count {
-                let match = suggestions[suggIdx]
-                let sub = navSubPrefix
-                let full = sub.isEmpty ? match : "\(sub)/\(match)"
+    /// Enter in the field silo:
+    /// - If the typed path resolves to an existing folder → select as destination
+    /// - Else if a `pendingCreation` is detected → trigger creation flow
+    /// - Else no-op
+    private func handleReturnInField() {
+        // Nav mode: try to resolve the typed path to an existing folder
+        if !isSearchMode {
+            if let (root, sub) = resolveTypedPathToExistingFolder() {
                 selectedRootID = root.id
-                selectedSubfolder = full
+                selectedSubfolder = sub
                 onExit()
                 return
             }
         }
-
-        // Current directory (empty query = confirm current level)
-        let query = navQuery
-        if query.isEmpty {
-            selectedRootID = root.id
-            selectedSubfolder = navSubPrefix
-            onExit()
-            return
+        // Otherwise, if the input describes a creation intent, enter the create flow
+        if pendingCreation != nil {
+            handleCreateRowActivation()
         }
+    }
 
-        // Exact match on typed query — check pre-scanned data or live filesystem
-        let trimmed = query.hasSuffix("/") ? String(query.dropLast()) : query
+    /// Tries to resolve `inputText` to `(root, subPath)` pointing to an existing folder.
+    /// Returns nil if the typed text doesn't describe a valid existing folder.
+    private func resolveTypedPathToExistingFolder() -> (root: DestinationFolder, sub: String)? {
+        guard !isSearchMode else { return nil }
+        guard let root = navRoot else { return nil }
         let sub = navSubPrefix
-        let full = sub.isEmpty ? trimmed : "\(sub)/\(trimmed)"
-        let dirURL = root.url.appendingPathComponent(full)
-        if availableSubfolders.contains(full) || FileManager.default.fileExists(atPath: dirURL.path) {
-            selectedRootID = root.id
-            selectedSubfolder = full
-            onExit()
+        let query = navQuery
+        // Current directory: `/Root/sub/` (trailing slash, empty query)
+        if query.isEmpty {
+            let url = sub.isEmpty ? root.url : root.url.appendingPathComponent(sub)
+            return FileManager.default.fileExists(atPath: url.path) ? (root, sub) : nil
         }
+        // Typed query as part of the path
+        let trimmed = query.hasSuffix("/") ? String(query.dropLast()) : query
+        let full = sub.isEmpty ? trimmed : "\(sub)/\(trimmed)"
+        let url = root.url.appendingPathComponent(full)
+        if availableSubfolders.contains(full) || FileManager.default.fileExists(atPath: url.path) {
+            return (root, full)
+        }
+        return nil
     }
 
     /// During `.pickingParent`, resolve the current target (highlighted suggestion or current dir)
@@ -1080,6 +1130,7 @@ struct PathPickerInputView: View {
         } else {
             text = ""
         }
+        suppressHighlightReset = true
         inputText = text
         highlightedIndex = 0
         return true
@@ -1096,6 +1147,7 @@ struct PathPickerInputView: View {
 
         if isSearchMode {
             if hasChildren(match) {
+                suppressHighlightReset = true
                 inputText = "/" + match + "/"
                 highlightedIndex = 0
             } else {
@@ -1111,15 +1163,18 @@ struct PathPickerInputView: View {
                 let full = sub.isEmpty ? match : "\(sub)/\(match)"
                 selectedRootID = root.id
                 selectedSubfolder = full
+                suppressHighlightReset = true
                 inputText = "/\(root.name)/\(full)/"
             } else if let folder = folders.first(where: { $0.name == match }) {
                 selectedRootID = folder.id
                 selectedSubfolder = ""
+                suppressHighlightReset = true
                 inputText = "/\(folder.name)/"
             }
             highlightedIndex = 0
             return true
         }
+        suppressHighlightReset = true
         if navRoot == nil {
             inputText = "/" + match + "/"
         } else {
@@ -1128,19 +1183,6 @@ struct PathPickerInputView: View {
             inputText = "/\(navRoot!.name)/\(full)/"
         }
         highlightedIndex = 0
-        return true
-    }
-
-    private func handleDeleteSegment() -> Bool {
-        guard inputText.hasSuffix("/") else { return false }
-        var text = String(inputText.dropLast())
-        if let lastSlash = text.lastIndex(of: "/") {
-            text = String(text[...lastSlash])
-        } else {
-            text = ""
-        }
-        inputText = text
-        highlightedIndex = -1
         return true
     }
 
@@ -1180,19 +1222,46 @@ struct PathPickerInputView: View {
         return highlightedIndex == createIdx
     }
 
-    private func moveHighlight(_ delta: Int) {
+    /// Visual highlight for the create row: true when it's the current dropdown highlight,
+    /// OR when focus is in the field and Enter would activate it (i.e. `pendingCreation != nil`).
+    private var isCreateRowImminent: Bool {
+        if isCreateRowHighlighted { return true }
+        if highlightedIndex < 0, pendingCreation != nil { return true }
+        return false
+    }
+
+    /// ↓ from field enters the dropdown at index 0. Within the dropdown, clamps at bottom.
+    /// Returns true if the event was consumed.
+    @discardableResult
+    private func handleArrowDown() -> Bool {
         let count = totalHighlightCount
-        guard count > 0 else { return }
+        guard count > 0 else { return false }
         if highlightedIndex < 0 {
-            highlightedIndex = delta > 0 ? 0 : count - 1
-        } else {
-            let next = highlightedIndex + delta
-            if next < 0 {
-                highlightedIndex = -1 // back to field
-            } else {
-                highlightedIndex = next % count
-            }
+            // Silo transition: field → dropdown top
+            highlightedIndex = 0
+            return true
         }
+        // In dropdown: clamp at last (no wraparound)
+        if highlightedIndex < count - 1 {
+            highlightedIndex += 1
+        }
+        return true
+    }
+
+    /// ↑ from field does nothing (lets NSTextField move the caret). ↑ from dropdown index 0 returns
+    /// focus to the field. Otherwise moves up one.
+    @discardableResult
+    private func handleArrowUp() -> Bool {
+        if highlightedIndex < 0 {
+            // In field — let NSTextField handle (cursor move)
+            return false
+        }
+        if highlightedIndex == 0 {
+            highlightedIndex = -1 // silo transition: dropdown top → field
+            return true
+        }
+        highlightedIndex -= 1
+        return true
     }
 
     // MARK: - Helpers

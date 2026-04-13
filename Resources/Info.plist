@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>com.theokleman.MoveMe</string>
+    <key>CFBundleName</key>
+    <string>MoveMe</string>
+    <key>CFBundleDisplayName</key>
+    <string>MoveMe</string>
+    <key>CFBundleExecutable</key>
+    <string>MoveMe</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSServices</key>
+    <array>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict>
+                <key>default</key>
+                <string>Déplacer via MoveMe</string>
+            </dict>
+            <key>NSMessage</key>
+            <string>handleServices</string>
+            <key>NSPortName</key>
+            <string>MoveMe</string>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.data</string>
+                <string>public.content</string>
+            </array>
+        </dict>
+    </array>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>MoveMe a besoin d'accéder au Finder pour récupérer les fichiers sélectionnés via le raccourci clavier.</string>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+</dict>
+</plist>

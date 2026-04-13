@@ -1,0 +1,23 @@
+# Swift / SwiftPM
+.build/
+.swiftpm/
+Package.pins
+
+# Xcode
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+DerivedData/
+*.xcuserstate
+
+# Build output
+*.app
+build/
+
+# macOS
+.DS_Store
+
+# Claude Code workspace (notes, tasks, CLAUDE.md)
+claude/
+.claude/
+CLAUDE.md

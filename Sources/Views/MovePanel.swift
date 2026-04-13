@@ -12,6 +12,7 @@ struct MovePanel: View {
     let onDismiss: () -> Void
     let onQuickLook: () -> Void
 
+    @ObservedObject private var settings = SettingsStore.shared
     @State private var selectedRootID: UUID = UUID()
     @State private var selectedSubfolder: String = ""
     @State private var isPicking = true
@@ -39,12 +40,10 @@ struct MovePanel: View {
 
     private var headerTitle: String {
         let count = files.count
-        switch (itemKind, count) {
-        case (.file, 1):    return "Déplacer le fichier"
-        case (.file, _):    return "Déplacer \(count) fichiers"
-        case (.folder, 1):  return "Déplacer le dossier"
-        case (.folder, _):  return "Déplacer \(count) dossiers"
-        case (.mixed, _):   return "Déplacer \(count) éléments"
+        switch itemKind {
+        case .file:   return L10n.moveHeaderFile(count)
+        case .folder: return L10n.moveHeaderFolder(count)
+        case .mixed:  return L10n.moveHeaderMixed(count)
         }
     }
 
@@ -56,7 +55,7 @@ struct MovePanel: View {
             return names.joined(separator: ", ")
         } else {
             let first3 = names.prefix(3).joined(separator: ", ")
-            return "\(first3) et \(names.count - 3) autre\(names.count - 3 > 1 ? "s" : "")"
+            return L10n.moreItems(first3, count: names.count)
         }
     }
 
@@ -87,18 +86,7 @@ struct MovePanel: View {
     }
 
     private var selectedFolderTagColor: Color {
-        guard let values = try? destinationURL.resourceValues(forKeys: [.tagNamesKey]),
-              let tags = values.tagNames, let tag = tags.first else { return .secondary }
-        switch tag {
-        case "Red", "Rouge":     return .red
-        case "Orange":           return .orange
-        case "Yellow", "Jaune":  return .yellow
-        case "Green", "Vert":    return .green
-        case "Blue", "Bleu":     return .blue
-        case "Purple", "Violet": return .purple
-        case "Gray", "Gris":     return .gray
-        default:                 return .secondary
-        }
+        Color.finderTag(for: destinationURL) ?? .secondary
     }
 
     var body: some View {
@@ -121,7 +109,7 @@ struct MovePanel: View {
 
                 Button(action: onQuickLook) {
                     HStack(spacing: 4) {
-                        Text("Examiner")
+                        Text(L10n.examine)
                             .font(.caption)
                         Text("⇧ espace")
                             .font(.caption2.weight(.semibold))
@@ -140,7 +128,7 @@ struct MovePanel: View {
 
             // ── Content panel ──
             VStack(alignment: .leading, spacing: 12) {
-                Text("Dossier cible")
+                Text(L10n.destinationFolder)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
 
@@ -194,7 +182,7 @@ struct MovePanel: View {
                     HStack {
                         Button(action: { onDismiss() }) {
                             HStack(spacing: 6) {
-                                Text("Annuler")
+                                Text(L10n.cancel)
                                     .font(.subheadline)
                                 Text("Esc")
                                     .font(.caption.weight(.semibold))
@@ -214,7 +202,7 @@ struct MovePanel: View {
                                     ProgressView()
                                         .controlSize(.small)
                                 }
-                                Text("Déplacer")
+                                Text(L10n.move)
                                     .font(.subheadline)
                                 if !isMoving {
                                     Text("↵")

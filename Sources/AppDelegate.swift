@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import HotKey
 import SwiftUI
 
@@ -61,10 +62,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             button.image = NSImage(systemSymbolName: "arrow.right.doc.on.clipboard", accessibilityDescription: "MoveMe")
         }
 
+        rebuildStatusMenu()
+
+        // Rebuild menu when language changes
+        languageObserver = SettingsStore.shared.$language
+            .dropFirst()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { self?.rebuildStatusMenu() }
+            }
+    }
+
+    private var languageObserver: AnyCancellable?
+
+    private func rebuildStatusMenu() {
         let menu = NSMenu()
-        menu.addItem(NSMenuItem(title: "Préférences…", action: #selector(openSettingsAction), keyEquivalent: ","))
+        menu.addItem(NSMenuItem(title: L10n.menuPreferences, action: #selector(openSettingsAction), keyEquivalent: ","))
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Quitter MoveMe", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: L10n.menuQuit, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
     }
 
@@ -111,9 +125,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.messageText = "MoveMe"
-            alert.informativeText = "Aucun fichier sélectionné dans le Finder."
+            alert.informativeText = L10n.alertNoFilesSelected
             alert.alertStyle = .informational
-            alert.addButton(withTitle: "OK")
+            alert.addButton(withTitle: L10n.ok)
             alert.runModal()
             return
         }
@@ -164,7 +178,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "MoveMe — Préférences"
+        window.title = L10n.settingsWindowTitle
         window.contentView = NSHostingView(rootView: settingsView)
         window.center()
         window.isReleasedWhenClosed = false

@@ -36,7 +36,7 @@ class ActionUndoManager: ObservableObject {
             NSSound(named: "Funk")?.play()
         } catch {
             let alert = NSAlert()
-            alert.messageText = "Impossible d'annuler"
+            alert.messageText = L10n.undoFailedTitle
             alert.informativeText = error.localizedDescription
             alert.alertStyle = .critical
             alert.runModal()

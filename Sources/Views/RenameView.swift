@@ -29,12 +29,10 @@ class RenameViewModel: ObservableObject {
             if fm.fileExists(atPath: url.path, isDirectory: &isDir) {
                 if isDir.boolValue { hasDirs = true } else { hasFiles = true }
             } else { hasFiles = true }
-            if hasFiles && hasDirs { return "Renommer les \(count) éléments" }
+            if hasFiles && hasDirs { return L10n.renameHeaderMixed(count) }
         }
-        if hasDirs {
-            return count == 1 ? "Renommer le dossier" : "Renommer les \(count) dossiers"
-        }
-        return count == 1 ? "Renommer le fichier" : "Renommer les \(count) fichiers"
+        if hasDirs { return L10n.renameHeaderFolder(count) }
+        return L10n.renameHeaderFile(count)
     }
 
     var hasRenames: Bool {
@@ -98,6 +96,7 @@ class RenameViewModel: ObservableObject {
 
 struct RenameView: View {
     @ObservedObject var viewModel: RenameViewModel
+    @ObservedObject private var settings = SettingsStore.shared
     @State private var keyMonitor: Any?
 
     var body: some View {
@@ -113,7 +112,7 @@ struct RenameView: View {
                         .font(.system(.body, design: .rounded, weight: .semibold))
                     Text(viewModel.files.count == 1
                          ? viewModel.files[0].lastPathComponent
-                         : "\(viewModel.files.count) fichiers")
+                         : L10n.filesCountShort(viewModel.files.count))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -122,7 +121,7 @@ struct RenameView: View {
 
                 Button(action: { viewModel.onQuickLook() }) {
                     HStack(spacing: 4) {
-                        Text("Examiner")
+                        Text(L10n.examine)
                             .font(.caption)
                         Text("⇧ espace")
                             .font(.caption2.weight(.semibold))
@@ -160,7 +159,7 @@ struct RenameView: View {
                         // Per-file loader for batch rename
                         if viewModel.isLoading && viewModel.files.count > 1 {
                             AnimatedDotsText(
-                                prefix: "\(SettingsStore.shared.ollamaModel) suggère un nom",
+                                prefix: L10n.modelSuggestingName(SettingsStore.shared.ollamaModel),
                                 font: .caption2
                             )
                             .padding(.leading, 4)
@@ -171,7 +170,7 @@ struct RenameView: View {
                 // IA loading indicator (shown once, below all inputs)
                 if viewModel.isLoading && viewModel.files.count == 1 {
                     AnimatedDotsText(
-                        prefix: "\(SettingsStore.shared.ollamaModel) suggère un nom",
+                        prefix: L10n.modelSuggestingName(SettingsStore.shared.ollamaModel),
                         font: .caption.weight(.medium)
                     )
                 }
@@ -180,7 +179,7 @@ struct RenameView: View {
                 HStack {
                     Button(action: { viewModel.onSkip() }) {
                         HStack(spacing: 6) {
-                            Text("Annuler")
+                            Text(L10n.cancel)
                                 .font(.subheadline)
                             Text("Esc")
                                 .font(.caption.weight(.semibold))
@@ -199,7 +198,7 @@ struct RenameView: View {
 
                     Button(action: { viewModel.submitRenames() }) {
                         HStack(spacing: 6) {
-                            Text(viewModel.hasRenames ? "Renommer et déplacer" : "Déplacer sans renommer")
+                            Text(viewModel.hasRenames ? L10n.renameAndMove : L10n.moveWithoutRename)
                                 .font(.subheadline)
                             Text("↵")
                                 .font(.caption.weight(.semibold))

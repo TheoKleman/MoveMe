@@ -29,6 +29,10 @@ Select files in the Finder, press **Ctrl+Shift+S**, pick a destination, and opti
 - The panel stays in the foreground while open and closes automatically when you click away
 - No network calls, no telemetry — the only external dependency is Ollama (optional)
 
+### Multilingual
+- Full English and French UI with live switching (no app restart required)
+- Language selector in **Preferences > General**, defaults to English
+
 ## Requirements
 
 - macOS 14 (Sonoma) or later
@@ -88,7 +92,7 @@ If Ollama is running, MoveMe will automatically suggest a rename after you choos
 
 Open **Preferences** from the menu bar icon:
 
-- **General** — How it works, keyboard shortcut, launch at login
+- **General** — How it works, keyboard shortcut, launch at login, UI language (English/Français)
 - **Folders** — Add/remove destination folders (your home folder is added by default)
 - **AI** — Configure the Ollama model for renaming suggestions
 
@@ -134,6 +138,7 @@ Sources/
     OllamaService.swift          # Ollama HTTP client (generate, isAvailable)
     FileContentExtractor.swift   # Text extraction (PDF, images, Office docs)
     NamingAnalyzer.swift         # LLM-based naming suggestion
+    Localization.swift           # AppLanguage + L10n runtime FR/EN dictionary
   Utilities/
     PanelController.swift        # Panel lifecycle, move/rename orchestration
     QuickLookHelper.swift        # QLPreviewPanel bridge

@@ -8,21 +8,22 @@ struct SettingsWindow: View {
             GeneralTab()
                 .environmentObject(store)
                 .tabItem {
-                    Label("Général", systemImage: "gearshape")
+                    Label(L10n.tabGeneral, systemImage: "gearshape")
                 }
 
             FoldersTab()
                 .environmentObject(store)
                 .tabItem {
-                    Label("Dossiers", systemImage: "folder")
+                    Label(L10n.tabFolders, systemImage: "folder")
                 }
 
             AITab()
                 .environmentObject(store)
                 .tabItem {
-                    Label("IA", systemImage: "brain")
+                    Label(L10n.tabAI, systemImage: "brain")
                 }
         }
+        .id(store.language.rawValue)
         .frame(width: 520)
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -39,14 +40,14 @@ private struct GeneralTab: View {
             // ── How it works section ──
             SettingsSection(
                 icon: "arrow.right.doc.on.clipboard",
-                title: "Comment ça marche",
+                title: L10n.howItWorks,
                 description: nil
             ) {
                 VStack(alignment: .leading, spacing: 8) {
-                    StepRow(number: "1", text: "Sélectionnez des fichiers dans le Finder")
-                    StepRow(number: "2", text: "Appuyez sur Ctrl+Shift+S (ou clic droit → Services)")
-                    StepRow(number: "3", text: "Choisissez la destination via le navigateur")
-                    StepRow(number: "4", text: "Validez pour déplacer, ou annulez avec ⌘Z")
+                    StepRow(number: "1", text: L10n.step1)
+                    StepRow(number: "2", text: L10n.step2)
+                    StepRow(number: "3", text: L10n.step3)
+                    StepRow(number: "4", text: L10n.step4)
                 }
             }
 
@@ -55,8 +56,8 @@ private struct GeneralTab: View {
             // ── Shortcut section ──
             SettingsSection(
                 icon: "keyboard",
-                title: "Raccourci clavier",
-                description: "Sélectionnez des fichiers dans le Finder, puis utilisez ce raccourci pour choisir rapidement où les déplacer."
+                title: L10n.shortcutTitle,
+                description: L10n.shortcutDescription
             ) {
                 HStack(spacing: 6) {
                     KeyCap("Ctrl")
@@ -72,14 +73,32 @@ private struct GeneralTab: View {
             // ── Launch at login ──
             SettingsSection(
                 icon: "power",
-                title: "Démarrage",
-                description: "Lancez MoveMe automatiquement à l'ouverture de votre session pour qu'il soit toujours prêt."
+                title: L10n.startupTitle,
+                description: L10n.startupDescription
             ) {
-                Toggle("Lancer au démarrage", isOn: Binding(
+                Toggle(L10n.launchAtLogin, isOn: Binding(
                     get: { store.launchAtLogin },
                     set: { store.setLaunchAtLogin($0) }
                 ))
                 .toggleStyle(.switch)
+            }
+
+            Divider()
+
+            // ── Language ──
+            SettingsSection(
+                icon: "globe",
+                title: L10n.languageTitle,
+                description: L10n.languageDescription
+            ) {
+                Picker("", selection: $store.language) {
+                    ForEach(AppLanguage.allCases) { lang in
+                        Text(lang.displayName).tag(lang)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .frame(maxWidth: 200, alignment: .leading)
             }
         }
         .padding(20)
@@ -99,7 +118,7 @@ private struct FoldersTab: View {
                 Image(systemName: "info.circle")
                     .foregroundStyle(.blue)
                     .font(.caption)
-                Text("Ces dossiers sont les destinations possibles. Ils apparaîtront dans le navigateur lorsque vous déplacerez des fichiers.")
+                Text(L10n.foldersHeader)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -127,7 +146,7 @@ private struct FoldersTab: View {
                             Image(systemName: "plus.circle.fill")
                                 .font(.title3)
                                 .foregroundStyle(.blue)
-                            Text("Ajouter un dossier")
+                            Text(L10n.addFolder)
                                 .font(.system(.body, design: .rounded, weight: .medium))
                                 .foregroundStyle(.secondary)
                         }
@@ -150,7 +169,7 @@ private struct FoldersTab: View {
                 Divider()
                 HStack {
                     Spacer()
-                    Text("\(store.folders.count) dossier\(store.folders.count != 1 ? "s" : "")")
+                    Text(L10n.folderCount(store.folders.count))
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                 }
@@ -166,8 +185,8 @@ private struct FoldersTab: View {
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        panel.message = "Choisissez un dossier de destination"
-        panel.prompt = "Ajouter"
+        panel.message = L10n.openPanelMessage
+        panel.prompt = L10n.openPanelPrompt
 
         if panel.runModal() == .OK, let url = panel.url {
             withAnimation(.easeOut(duration: 0.2)) {
@@ -195,8 +214,8 @@ private struct AITab: View {
         VStack(alignment: .leading, spacing: 20) {
             SettingsSection(
                 icon: "brain",
-                title: "Renommage intelligent",
-                description: "Apres un deplacement, MoveMe peut proposer de renommer le fichier pour suivre la convention de nommage du dossier de destination. L'analyse est faite localement via Ollama — aucune donnee ne quitte votre Mac."
+                title: L10n.aiTitle,
+                description: L10n.aiDescription
             ) {
                 VStack(alignment: .leading, spacing: 12) {
                     // Model input
@@ -213,7 +232,7 @@ private struct AITab: View {
                         Button(action: saveModel) {
                             switch validation {
                             case .idle:
-                                Text("Enregistrer")
+                                Text(L10n.save)
                             case .checking:
                                 ProgressView()
                                     .controlSize(.small)
@@ -243,7 +262,7 @@ private struct AITab: View {
                         }) {
                             HStack(spacing: 4) {
                                 Image(systemName: "arrow.down.circle")
-                                Text("Installer Ollama")
+                                Text(L10n.installOllama)
                             }
                             .font(.caption)
                         }
@@ -255,7 +274,7 @@ private struct AITab: View {
                         }) {
                             HStack(spacing: 4) {
                                 Image(systemName: "books.vertical")
-                                Text("Parcourir les modeles")
+                                Text(L10n.browseModels)
                             }
                             .font(.caption)
                         }
@@ -269,14 +288,14 @@ private struct AITab: View {
 
             SettingsSection(
                 icon: "info.circle",
-                title: "Comment ca marche",
+                title: L10n.aiHowTitle,
                 description: nil
             ) {
                 VStack(alignment: .leading, spacing: 8) {
-                    StepRow(number: "1", text: "Installez Ollama et telechargez un modele")
-                    StepRow(number: "2", text: "Deplacez un fichier dans un dossier avec une convention")
-                    StepRow(number: "3", text: "MoveMe propose un nom qui suit la convention")
-                    StepRow(number: "4", text: "Modifiez ou validez la suggestion avec Entree")
+                    StepRow(number: "1", text: L10n.aiStep1)
+                    StepRow(number: "2", text: L10n.aiStep2)
+                    StepRow(number: "3", text: L10n.aiStep3)
+                    StepRow(number: "4", text: L10n.aiStep4)
                 }
             }
         }
@@ -291,7 +310,7 @@ private struct AITab: View {
     private func saveModel() {
         let model = store.ollamaModel.trimmingCharacters(in: .whitespaces)
         guard !model.isEmpty else {
-            withAnimation { validation = .error("Entrez un nom de modele.") }
+            withAnimation { validation = .error(L10n.enterModelName) }
             return
         }
 
@@ -302,7 +321,7 @@ private struct AITab: View {
             let available = await OllamaService.shared.isAvailable()
             guard available else {
                 await MainActor.run {
-                    withAnimation { validation = .error("Ollama n'est pas lance. Demarrez-le avec 'ollama serve'.") }
+                    withAnimation { validation = .error(L10n.ollamaNotRunning) }
                 }
                 return
             }
@@ -327,7 +346,7 @@ private struct AITab: View {
                 }
             } catch {
                 await MainActor.run {
-                    withAnimation { validation = .error("Erreur: \(error.localizedDescription)") }
+                    withAnimation { validation = .error(L10n.errorMessage(error.localizedDescription)) }
                 }
             }
         }
@@ -437,7 +456,7 @@ private struct FolderCard: View {
                 }
                 .buttonStyle(.plain)
                 .transition(.opacity)
-                .help("Supprimer ce dossier")
+                .help(L10n.removeFolderTooltip)
             }
         }
         .padding(12)

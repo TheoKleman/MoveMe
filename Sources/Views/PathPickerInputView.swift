@@ -11,6 +11,7 @@ struct PathPickerInputView: View {
     let onExit: () -> Void
     var onCancel: (() -> Void)? = nil
 
+    @ObservedObject private var settings = SettingsStore.shared
     @State private var inputText: String = ""
     @State private var highlightedIndex: Int = -1
     /// Subfolders of the currently navigated root (nav mode)
@@ -210,19 +211,7 @@ struct PathPickerInputView: View {
 
     /// Finder tag color for a suggestion path
     private func folderTagColor(for path: String) -> Color? {
-        guard let url = suggestionURL(path) else { return nil }
-        guard let values = try? url.resourceValues(forKeys: [.tagNamesKey]),
-              let tags = values.tagNames, let firstTag = tags.first else { return nil }
-        switch firstTag {
-        case "Red", "Rouge":     return .red
-        case "Orange":           return .orange
-        case "Yellow", "Jaune":  return .yellow
-        case "Green", "Vert":    return .green
-        case "Blue", "Bleu":     return .blue
-        case "Purple", "Violet": return .purple
-        case "Gray", "Gris":     return .gray
-        default:                 return nil
-        }
+        suggestionURL(path).flatMap { Color.finderTag(for: $0) }
     }
 
     // MARK: - Suggestions
@@ -400,7 +389,7 @@ struct PathPickerInputView: View {
                         if window.lowerBound > 0 {
                             HStack {
                                 Spacer()
-                                Text("↑ \(window.lowerBound) de plus")
+                                Text(L10n.moreUp(window.lowerBound))
                                     .font(.caption)
                                     .foregroundStyle(.tertiary)
                                 Spacer()
@@ -413,7 +402,7 @@ struct PathPickerInputView: View {
                         if window.upperBound < all.count {
                             HStack {
                                 Spacer()
-                                Text("↓ \(all.count - window.upperBound) de plus")
+                                Text(L10n.moreDown(all.count - window.upperBound))
                                     .font(.caption)
                                     .foregroundStyle(.tertiary)
                                 Spacer()
@@ -443,13 +432,13 @@ struct PathPickerInputView: View {
             } else {
                 HStack(spacing: 12) {
                     if isSearchMode {
-                        hintBadge("/", label: "naviguer")
+                        hintBadge("/", label: L10n.hintNavigate)
                     } else {
-                        hintBadge("←→↑↓", label: "naviguer")
+                        hintBadge("←→↑↓", label: L10n.hintNavigate)
                     }
-                    hintBadge("Tab", label: "compléter")
-                    hintBadge("↵", label: "confirmer")
-                    hintBadge("Esc", label: "annuler")
+                    hintBadge("Tab", label: L10n.hintComplete)
+                    hintBadge("↵", label: L10n.hintConfirm)
+                    hintBadge("Esc", label: L10n.hintCancel)
                 }
                 .padding(.top, 2)
             }
@@ -522,12 +511,12 @@ struct PathPickerInputView: View {
         case .nav(let rootID, let path):
             if let root = folders.first(where: { $0.id == rootID }) {
                 let count = foldersToCreateCount(path: path, root: root)
-                let label = count > 1 ? "Créer les dossiers" : "Créer le dossier"
+                let label = count > 1 ? L10n.createFolders : L10n.createFolder
                 return (label, newFolderDisplayPath(path, root: root))
             }
-            return ("Créer le dossier", path)
+            return (L10n.createFolder, path)
         case .search(let path), .rootless(let path):
-            return ("Créer « \(path) »", path)
+            return (L10n.createQuoted(path), path)
         }
     }
 
@@ -582,7 +571,7 @@ struct PathPickerInputView: View {
             ? "/\(root.name)/\(newFolderPath)"
             : "/\(root.name)/\(parentSub)/\(newFolderPath)"
         let segmentCount = newFolderPath.split(separator: "/").count
-        let verb = segmentCount > 1 ? "les dossiers" : "le dossier"
+        let multiple = segmentCount > 1
 
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
@@ -590,7 +579,7 @@ struct PathPickerInputView: View {
                     .font(.caption)
                     .foregroundStyle(.white)
                     .frame(width: 16)
-                Text("Créer \(verb) ici ?")
+                Text(L10n.createHere(multiple: multiple))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white)
                 Spacer()
@@ -607,7 +596,7 @@ struct PathPickerInputView: View {
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
                         .background(Color.white.opacity(0.25), in: RoundedRectangle(cornerRadius: 4))
-                    Text("Confirmer").font(.caption.weight(.medium))
+                    Text(L10n.confirmAction).font(.caption.weight(.medium))
                 }
                 HStack(spacing: 4) {
                     Text("Esc")
@@ -615,7 +604,7 @@ struct PathPickerInputView: View {
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
                         .background(Color.white.opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
-                    Text("Annuler").font(.caption.weight(.medium))
+                    Text(L10n.cancel).font(.caption.weight(.medium))
                 }
                 Spacer()
             }
@@ -635,11 +624,11 @@ struct PathPickerInputView: View {
             Image(systemName: "folder.badge.plus")
                 .font(.caption)
                 .foregroundStyle(.white)
-            Text("Créer « \(newFolderPath) » dans…")
+            Text(L10n.createIn(newFolderPath))
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.white)
             Spacer()
-            Text("Esc annuler")
+            Text(L10n.escCancel)
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.7))
         }
@@ -1033,7 +1022,7 @@ struct PathPickerInputView: View {
     private func performCreation(newFolderPath: String, root: DestinationFolder, parentSub: String) {
         let normalizedNew = newFolderPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard !normalizedNew.isEmpty else {
-            createError = "Nom de dossier invalide"
+            createError = L10n.invalidFolderName
             return
         }
         let fullSub = parentSub.isEmpty ? normalizedNew : "\(parentSub)/\(normalizedNew)"

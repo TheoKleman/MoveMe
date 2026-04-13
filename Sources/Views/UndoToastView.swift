@@ -2,12 +2,13 @@ import SwiftUI
 
 struct UndoToastView: View {
     @ObservedObject var undoManager: ActionUndoManager
+    @ObservedObject private var settings = SettingsStore.shared
 
     private var undoLabel: String {
         guard let action = undoManager.currentAction, action.fileCount > 1 else {
-            return "Annuler"
+            return L10n.undo
         }
-        return "Annuler (\(action.fileCount) fichiers)"
+        return L10n.undoWithCount(action.fileCount)
     }
 
     var body: some View {

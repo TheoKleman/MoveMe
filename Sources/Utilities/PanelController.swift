@@ -44,7 +44,6 @@ class PanelController {
 
     private var panel: SuggestionPanel?
     private let panelWidth: CGFloat = 520
-    private var currentSizer: PanelSizer?
 
     private var toastPanel: SuggestionPanel?
     private var keyMonitor: Any?
@@ -67,9 +66,9 @@ class PanelController {
         guard !folders.isEmpty else {
             let alert = NSAlert()
             alert.messageText = "MoveMe"
-            alert.informativeText = "Aucun dossier de destination configuré. Ouvrez les Préférences pour en ajouter."
+            alert.informativeText = L10n.alertNoFoldersConfigured
             alert.alertStyle = .informational
-            alert.addButton(withTitle: "OK")
+            alert.addButton(withTitle: L10n.ok)
             NSApp.activate(ignoringOtherApps: true)
             alert.runModal()
             return
@@ -168,7 +167,7 @@ class PanelController {
 
         if !errors.isEmpty {
             let alert = NSAlert()
-            alert.messageText = "Erreur de déplacement"
+            alert.messageText = L10n.moveErrorTitle
             alert.informativeText = errors.joined(separator: "\n")
             alert.alertStyle = .critical
             alert.runModal()

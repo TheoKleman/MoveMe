@@ -70,7 +70,7 @@ enum MoveError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .destinationNotFound(let path):
-            return "Le dossier de destination n'existe plus : \(path)"
+            return L10n.destinationNotFound(path)
         }
     }
 }

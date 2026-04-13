@@ -27,6 +27,10 @@ class SettingsStore: ObservableObject {
 
     @Published var launchAtLogin: Bool = false
 
+    @Published var language: AppLanguage = .en {
+        didSet { UserDefaults.standard.set(language.rawValue, forKey: "appLanguage") }
+    }
+
     private let foldersKey = "destinationFolders"
 
     private init() {
@@ -61,6 +65,10 @@ class SettingsStore: ObservableObject {
         }
         if let model = UserDefaults.standard.string(forKey: "ollamaModel") {
             ollamaModel = model
+        }
+        if let raw = UserDefaults.standard.string(forKey: "appLanguage"),
+           let lang = AppLanguage(rawValue: raw) {
+            language = lang
         }
     }
 

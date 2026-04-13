@@ -73,18 +73,15 @@ actor OllamaService {
 // MARK: - Errors
 
 enum OllamaError: LocalizedError {
-    case notRunning
     case modelNotFound(String)
     case serverError(String)
 
     var errorDescription: String? {
         switch self {
-        case .notRunning:
-            return "Ollama n'est pas lance. Demarrez-le avec 'ollama serve' dans le Terminal."
         case .modelNotFound(let model):
-            return "Modele '\(model)' introuvable. Lancez : ollama pull \(model)"
+            return L10n.ollamaModelNotFound(model)
         case .serverError(let detail):
-            return "Erreur Ollama : \(detail)"
+            return L10n.ollamaServerError(detail)
         }
     }
 }

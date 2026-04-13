@@ -28,9 +28,9 @@ struct PathTextField: NSViewRepresentable {
         field.focusRingType = .none
         field.font = .monospacedSystemFont(ofSize: 15, weight: .regular)
         field.textColor = .white
-        field.placeholderString = "Rechercher ou appuyez sur /"
+        field.placeholderString = L10n.searchPlaceholder
         field.placeholderAttributedString = NSAttributedString(
-            string: "Rechercher ou appuyez sur /",
+            string: L10n.searchPlaceholder,
             attributes: [
                 .foregroundColor: NSColor.white.withAlphaComponent(0.5),
                 .font: NSFont.monospacedSystemFont(ofSize: 15, weight: .regular)
@@ -61,6 +61,18 @@ struct PathTextField: NSViewRepresentable {
     }
 
     func updateNSView(_ field: NSTextField, context: Context) {
+        // Keep placeholder in sync with current language
+        let placeholder = L10n.searchPlaceholder
+        if field.placeholderString != placeholder {
+            field.placeholderString = placeholder
+            field.placeholderAttributedString = NSAttributedString(
+                string: placeholder,
+                attributes: [
+                    .foregroundColor: NSColor.white.withAlphaComponent(0.5),
+                    .font: NSFont.monospacedSystemFont(ofSize: 15, weight: .regular)
+                ]
+            )
+        }
         if field.stringValue != text {
             field.stringValue = text
             // Intentionally do NOT auto-select the last segment on every text change —

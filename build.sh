@@ -28,8 +28,6 @@ if [ -f "Resources/AppIcon.icns" ]; then
     cp "Resources/AppIcon.icns" "$RESOURCES/AppIcon.icns"
 fi
 
-# Reset TCC so macOS re-prompts for accessibility after signature change
-tccutil reset Accessibility com.theokleman.MoveMe 2>/dev/null || true
-
 echo ""
 echo "✅ Built: $APP_BUNDLE"
+echo "   Install with: cp -R $APP_BUNDLE /Applications/"

@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key>
-    <string>com.theokleman.MoveMe</string>
+    <string>io.github.theokleman.MoveMe</string>
     <key>CFBundleName</key>
     <string>MoveMe</string>
     <key>CFBundleDisplayName</key>

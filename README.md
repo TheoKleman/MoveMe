@@ -117,15 +117,18 @@ Models that work well: `gemma2:9b`, `qwen3.5:9b`, `mistral:7b`, `llama3.1:8b`.
 # Debug build
 swift build
 
-# Release build + app bundle
+# Release build + .app bundle
 bash build.sh
 ```
 
-The build script:
-- Compiles with `swift build -c release`
-- Creates a `.app` bundle in `.build/MoveMe.app`
-- Copies `Info.plist` and `AppIcon.icns` into the bundle
-- Resets TCC accessibility permissions (needed after each rebuild during development)
+`build.sh` compiles the release binary and assembles `.build/MoveMe.app`. It does not install, launch, or touch any system permission. To install:
+
+```bash
+cp -R .build/MoveMe.app /Applications/
+open /Applications/MoveMe.app
+```
+
+If you are iterating on the code, `dev-build.sh` runs the full development cycle in one go: kill the running app, rebuild, reset the Accessibility TCC entry (since each rebuild changes the binary signature), reinstall to `/Applications/`, and relaunch.
 
 ## Architecture
 
